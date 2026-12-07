@@ -101,14 +101,44 @@ def ensure_chrome_debugger(port, user_data_dir):
     raise RuntimeError(f"Chrome remote debugging port {port} did not become ready")
 
 
+def keep_window_open(driver):
+    """この計測ではChromeの窓を閉じない印を付ける（画像認証・エラー・中断の後に人が操作できるよう残す）。"""
+    try:
+        driver._keep_window_open = True
+    except Exception:
+        pass
+
+
+def _close_attached_browser(driver, port):
+    """接続中のChromeをCDPで閉じ、ポートが閉じるまで待つ（次回は ensure_chrome_debugger が起動し直す）。"""
+    try:
+        driver.execute_cdp_cmd("Browser.close", {})
+    except Exception:
+        # Browser.close は応答前に接続が切れて例外になることがある。閉じたかはポートで判定する。
+        pass
+    deadline = time.time() + 10
+    while time.time() < deadline:
+        if not _port_alive(port):
+            return True
+        time.sleep(0.2)
+    current_app.logger.warning(f"Chrome（ポート{port}）を閉じる指示を出しましたが、ポートが開いたままです。")
+    return False
+
+
 @contextmanager
-def get_attached_chrome(port, user_data_dir):
-    """通常起動したChromeへChromeDriverで接続する。ブラウザ自体は閉じない。"""
+def get_attached_chrome(port, user_data_dir, close_when_done=False):
+    """通常起動したChromeへChromeDriverで接続する。
+
+    close_when_done=False（既定）: ブラウザ自体は閉じない。
+    close_when_done=True: with を例外なく抜け、かつ keep_window_open() の印が無い時だけChromeを閉じる。
+    画像認証待ち・エラー・中断（印あり／例外・GeneratorExit）の時は人が操作できるよう残す。
+    """
     ensure_chrome_debugger(port, user_data_dir)
     chrome_options = Options()
     chrome_options.add_experimental_option("debuggerAddress", f"127.0.0.1:{port}")
 
     driver = None
+    completed = False
     try:
         service = Service(config.CHROMEDRIVER_PATH) if getattr(config, "CHROMEDRIVER_PATH", None) else None
         deadline = time.time() + 15
@@ -123,7 +153,11 @@ def get_attached_chrome(port, user_data_dir):
         if driver is None:
             raise last_error
         driver.set_page_load_timeout(config.WEBDRIVER_TIMEOUT)
+        driver._keep_window_open = False
         yield driver
+        completed = True
     finally:
         if driver:
+            if close_when_done and completed and not getattr(driver, "_keep_window_open", False):
+                _close_attached_browser(driver, port)
             driver.quit()

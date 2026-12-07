@@ -72,7 +72,7 @@
 
 ## 並行計測のルール（2026-09-27〜）
 
-- **レーンは3本**：`hpb`（HPB通常＋HPB特集＝同じホットペッパー）／`meo`（MEO）／`ubereats`（Uber Eats）。レーンが違えば並行して計測できる。ブラウザはレーンごとに別（HPB・MEO＝計測ごとに起動するヘッドレスChrome／Uber＝専用Chrome 9225 にアタッチ）。
+- **レーンは3本**：`hpb`（HPB通常＋HPB特集＝同じホットペッパー）／`meo`（MEO）／`ubereats`（Uber Eats）。レーンが違えば並行して計測できる。ブラウザはレーンごとに別（HPB・MEO＝計測ごとに起動するヘッドレスChrome／Uber＝専用Chrome 9225 にアタッチ。**計測が正常に終わったらその窓を閉じる**＝下の「Uber計測後にChromeの窓を閉じる」）。
 - **レーンの定義は表1か所**：サーバ＝`task_runner.py` の `LANES`（種別・書き戻す履歴ファイル・`auto_tasks.json` を書き戻すか）／画面＝`ui.js` の `LANES`（同じ区分）。表に無い種別（seo 等）は `hpb` で扱う。レーンを増減する時は2つの表だけを直し、`if` 分岐を足さない。
 - ロック・中断フラグは `app.py` が `LANES` から作る（`measurement_locks`／`cancel_events`）。単発エンドポイントの入口は `start_lane(lane)`、解放は `release_measurement(lane)`（最終計測時刻を記録）、複数レーンは `acquire_measurement_lanes()`。
 - **同じレーンの中は1本ずつ**。取れなければ即 busy（HTTP 429 または SSE の `{"busy": true, "lane": ...}`）。待ち行列は作らない。
@@ -430,3 +430,20 @@ Uber Eatsモードの「検索キーワード」欄が常に「グリークヨ�
 - 根拠＝history_meo.json の数値順位2,070件の最大は56位、50位超は3件（2025/12/01 アイブロウ56位・2026/01/01 池袋　眉毛ワックス52位・2026/01/25 アイラッシュ52位）。100位の目盛りは使われていなかった。
 - history.js：`RANK_LIMIT_50_TYPES = ['ubereats', 'google']` を新設し、`getRankAxis`・`convertRankToY` を Uber と共通化。MEOの縦軸＝「1位・5位・20位・50位・圏外」。HPB通常・特集は100位まで（従来どおり）。過去の51〜56位の3件は圏外の位置（y=2）に描かれる（ツールチップは元の順位を表示）。
 - 反映：live_reload で app.py が自動入れ替え（2026-10-20 07:48 に再起動をログで確認）。
+
+## 改修: Uber計測後にChromeの窓を閉じる（2026-12-07・社長決定「終わったら閉じる」）
+
+### 事象
+- Uberは `get_attached_chrome`（ポート9225の通常Chromeへ接続・ブラウザは閉じない）を使うため、計測後もChromeの窓が残っていた。HPB/MEOはヘッドレスで毎回quitするので残らない。
+
+### 仕様
+- `driver_manager.get_attached_chrome(port, user_data_dir, close_when_done=False)`。`close_when_done=True` の時、with を例外なく抜け、かつ印（`keep_window_open(driver)`）が無い時だけ CDP `Browser.close` で閉じ、ポートが閉じるまで最大10秒待つ。既定 False＝従来どおり閉じない。
+- 呼び出し元2か所とも `close_when_done=True`：一括＝`task_runner.py` `run_ubereats`／単発＝`app.py` の Uber 計測ストリーム。
+- **閉じない（人が操作できるよう残す）**：画像認証の未完了・エラー・読み切れず（`final_result.blocked` または `list_fetched` が無い／`error`）＝判定は `ubereats_scraper.check_ubereats_ranking` の包み（`_needs_window_kept`）1か所で印を付ける。with 内の例外・ジェネレータが閉じられた時（画像認証待ち中の中断・画面を閉じた）は `completed` にならず閉じない。単発の中断ボタン・一括の各タスクの例外でも印を付ける。一括は1件でも印が付けば最後まで閉じない。
+- 次回計測：`ensure_chrome_debugger` がポート閉を見て通常Chromeを起動し直す（プロファイル `ubereats-chrome-profile-v2` はそのまま＝ログイン・Cookie維持）。
+
+### 検証（2026-12-07・実走）
+- 実計測2回（グリークヨーグルト／YOGI 岡山・アプリを通さず同じ関数を直接）：1回目＝既存の窓に接続→1位・38件→窓が閉じポート閉。2回目＝起動し直し→1位・38件→再び閉じる。9225のChromeプロセス残なし。
+- 閉じない経路：with 内の例外／印あり／ジェネレータを途中で閉じる＝いずれもポート開のまま。判定関数＝blocked・error→残す、途中経過・正常結果→閉じる。
+- 起動中のアプリ（ポート5001）は再起動するまで旧コードのまま。
+

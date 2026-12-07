@@ -7,7 +7,7 @@ from flask import current_app, jsonify
 
 import config
 from utils import sse_format, expand_meo_task
-from driver_manager import get_attached_chrome, get_webdriver
+from driver_manager import get_attached_chrome, get_webdriver, keep_window_open
 from hpb_scraper import check_hotpepper_ranking
 from feature_page_scraper import check_feature_page_ranking
 from meo_scraper import check_meo_ranking
@@ -269,6 +269,7 @@ def _run_ubereats_tasks(driver, tasks, history, history_filename, today, stream_
         except Exception:
             current_app.logger.exception(f"Uber Eatsタスク '{task_id}' の実行中にエラーが発生しました。")
             result = {"rank": "エラー"}
+            keep_window_open(driver)
 
         rank_to_save = result.get('rank', '圏外')
         food_rank_to_save = result.get('food_rank')
@@ -401,6 +402,7 @@ def run_scheduled_check(task_ids_to_run=None, stream_progress=False, save_screen
         with get_attached_chrome(
             port=config.UBER_EATS_REMOTE_DEBUGGING_PORT,
             user_data_dir=config.UBER_EATS_CHROME_PROFILE_DIR,
+            close_when_done=True,  # 正常に終わった時だけ窓を閉じる（画像認証・エラーは残す）
         ) as uber_driver:
             yield from _run_ubereats_tasks(uber_driver, ubereats_tasks, histories['ubereats'], config.HISTORY_FILES['ubereats'], today, stream_progress, progress['done'], total_job_count, save_screenshot=save_screenshot)
 

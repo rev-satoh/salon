@@ -19,6 +19,7 @@ from selenium.webdriver.support import expected_conditions as EC
 from selenium.webdriver.support.ui import WebDriverWait
 
 import config
+from driver_manager import keep_window_open
 from utils import sse_format
 
 
@@ -1264,8 +1265,38 @@ def _wait_for_security_challenge(driver):
     return False
 
 
+def _needs_window_kept(message):
+    """計測の途中経過1件から、Chromeの窓を残すべき（画像認証・エラー・読み切れず）かを判定する。"""
+    try:
+        data = json.loads(message.split("data: ", 1)[1])
+    except Exception:
+        return False
+    if "error" in data:
+        return True
+    final_result = data.get("final_result")
+    if isinstance(final_result, dict):
+        return bool(final_result.get("blocked")) or not final_result.get("list_fetched")
+    return False
+
+
 def check_ubereats_ranking(driver, keyword, store_name, address, save_screenshot=True):
-    """Uber Eatsの検索結果で店舗の表示順位を取得するジェネレータ関数。"""
+    """Uber Eatsの検索結果で店舗の表示順位を取得するジェネレータ関数。
+
+    画像認証の未完了・エラー・読み切れずで終わった時は keep_window_open(driver) の印を付け、
+    get_attached_chrome(close_when_done=True) がChromeを閉じないようにする（判定はここ1か所）。
+    """
+    try:
+        for message in _check_ubereats_ranking_steps(driver, keyword, store_name, address, save_screenshot=save_screenshot):
+            if _needs_window_kept(message):
+                keep_window_open(driver)
+            yield message
+    except BaseException:
+        keep_window_open(driver)
+        raise
+
+
+def _check_ubereats_ranking_steps(driver, keyword, store_name, address, save_screenshot=True):
+    """Uber Eatsの検索結果で店舗の表示順位を取得するジェネレータ関数（本体）。"""
     last_url = ""
     screenshot_path = None
     try:

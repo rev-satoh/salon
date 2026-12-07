@@ -28,7 +28,7 @@ from hpb_scraper import check_hotpepper_ranking
 from meo_scraper import check_meo_ranking
 from ubereats_scraper import check_ubereats_ranking
 from task_runner import run_scheduled_check, update_history
-from driver_manager import get_attached_chrome, get_webdriver
+from driver_manager import get_attached_chrome, get_webdriver, keep_window_open
 from excel_generator import create_excel_report # Excel生成関数をインポート
 # salon_board_automator は playwright に依存する。playwright はMacローカル運用専用で
 # Render等のサーバ環境には入れていないため、トップレベルでimportするとアプリ全体が
@@ -304,9 +304,11 @@ def check_ubereats_ranking_api():
                 with get_attached_chrome(
                     port=config.UBER_EATS_REMOTE_DEBUGGING_PORT,
                     user_data_dir=config.UBER_EATS_CHROME_PROFILE_DIR,
+                    close_when_done=True,  # 正常に終わった時だけ窓を閉じる（画像認証・エラー・中断は残す）
                 ) as driver:
                     for message in check_ubereats_ranking(driver, keyword, store_name, address):
                         if cancel_events[LANE_UBEREATS].is_set():
+                            keep_window_open(driver)
                             yield sse_format({"cancelled": True, "status": "計測を中断しました。"})
                             return
                         yield message
